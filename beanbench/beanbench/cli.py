@@ -9,6 +9,41 @@ import time
 
 from . import data, kernel, report, retest
 
+
+def cmd_exchange_demo(args: argparse.Namespace) -> int:
+    from . import exchange_demo
+    return exchange_demo.main(["--seed", str(args.seed)] +
+                              (["--no-perf"] if args.no_perf else []) +
+                              (["--json"] if args.json else []))
+
+
+def cmd_scan_serve(args: argparse.Namespace) -> int:
+    from . import exchange_demo, scanserver
+    board = exchange_demo.build_ready_scan_board(seed=args.seed)
+    scanserver.serve_forever(board, host=args.host, port=args.port)
+    return 0
+
+
+def cmd_scan_bench(args: argparse.Namespace) -> int:
+    from . import exchange_demo, scanserver
+    board = exchange_demo.build_ready_scan_board(seed=args.seed)
+    result = scanserver.run_scan_benchmark(
+        board, total=args.requests, concurrency=args.concurrency,
+    )
+    p = result
+    print(f"真实 HTTP 扫码压测: {p['total']} 请求 / {p['concurrency']} 并发")
+    print(f"  吞吐: {p['rps']:.1f} req/s  (目标 >= {p['rps_target']:.0f})")
+    print(f"  延迟: P50={p['p50_ms']:.2f}ms P95={p['p95_ms']:.2f}ms "
+          f"P99={p['p99_ms']:.2f}ms max={p['max_ms']:.2f}ms "
+          f"(预算 < {p['p95_budget_ms']:.0f}ms)")
+    print(f"  错误: {p['errors']}  状态码: {p.get('status_counts')}")
+    ip = p.get("in_process") or {}
+    if ip:
+        print(f"  进程内: {ip['rps']:.1f} req/s P95={ip['p95_ms']:.3f}ms")
+    ok = p["rps"] >= args.min_rps and p["p95_ms"] < args.max_p95_ms and p["errors"] == 0
+    print("  结论:", "达标" if ok else "不达标")
+    return 0 if ok else 1
+
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 
 
@@ -197,6 +232,31 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--pairs", type=int, default=1_200_000)
     a.add_argument("--seed", type=int, default=20261211)
     a.set_defaults(func=cmd_acceptance)
+
+    e = sub.add_parser("exchange-demo", aliases=["exchange", "blind-demo", "exchange-acceptance"],
+                       help="门店互寄盲饮交换全流程验收")
+    e.add_argument("--seed", type=int, default=20261211)
+    e.add_argument("--no-perf", action="store_true")
+    e.add_argument("--json", action="store_true")
+    e.set_defaults(func=cmd_exchange_demo)
+
+    s = sub.add_parser("scan-serve",
+                       aliases=["scan-server", "serve-scan", "scan_server"],
+                       help="启动盲饮扫码 HTTP 服务")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--seed", type=int, default=20261211)
+    s.set_defaults(func=cmd_scan_serve)
+
+    b = sub.add_parser("scan-bench",
+                       aliases=["scan-benchmark", "bench-scan", "scan_bench"],
+                       help="扫码并发与 P95 延迟压测")
+    b.add_argument("--requests", type=int, default=1200)
+    b.add_argument("--concurrency", type=int, default=24)
+    b.add_argument("--seed", type=int, default=20261211)
+    b.add_argument("--min-rps", type=float, default=40.0)
+    b.add_argument("--max-p95-ms", type=float, default=120.0)
+    b.set_defaults(func=cmd_scan_bench)
 
     args = parser.parse_args(argv)
     return args.func(args)
