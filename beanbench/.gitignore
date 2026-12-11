@@ -1,0 +1,8 @@
+# Generated blind-cup datasets and sidecar truth files
+data/
+*.bin
+*.bin.truth
+
+# Compiled estimator kernel
+clib/estimator
+beanbench_estimator
